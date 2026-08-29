@@ -1,6 +1,5 @@
 using System.Windows;
 using Microsoft.ML.OnnxRuntime;
-using Microsoft.ML.OnnxRuntime.Tensors;
 
 namespace WeCapture.Ocr;
 
@@ -31,11 +30,11 @@ internal static class TextRecognizer
 
         var order = crops.OrderBy(c => c.Crop.Width).ToArray();
 
+        // 分批方式不能动：批内要补齐到最宽的那张，而补齐出来的空白也会喂给网络，
+        // 改变分批就会改变同形字（如 l 与 I）的识别结果。这里只把 Skip/Take 换成
+        // AsSpan，分组完全不变，顺带省掉每批一次的数组分配。
         for (int start = 0; start < order.Length; start += BatchSize)
-        {
-            var batch = order.Skip(start).Take(BatchSize).ToArray();
-            RunBatch(batch, lines, swapToRgb);
-        }
+            RunBatch(order.AsSpan(start, Math.Min(BatchSize, order.Length - start)), lines, swapToRgb);
     }
 
     /// <summary>整块图像按单行识别（固定区域快路径：跳过检测，直接送 rec）。</summary>
@@ -43,14 +42,13 @@ internal static class TextRecognizer
     {
         int cw = ContentWidth(img.Width, img.Height);
         var resized = ImageOps.ToNormalizedChw(img.Bgra, img.Width, img.Height, cw, InputHeight, Mean, Std, swapToRgb);
-        var tensor = new DenseTensor<float>(resized, new[] { 1, 3, InputHeight, cw });
 
-        var logits = Run(tensor, out int t, out int classes);
-        var (text, score, chars) = Decode(logits, 0, t, classes, cw, cw, 0, img.Width);
-        return (text, score, chars);
+        using var run = new RecRun(resized, 1, cw);
+        return Decode(run.Logits, 0, run.Steps, run.Classes, cw, cw, 0, img.Width);
     }
 
-    private static void RunBatch((int Index, OcrImage Crop)[] batch, IReadOnlyList<OcrLine> lines, bool swapToRgb)
+    private static void RunBatch(ReadOnlySpan<(int Index, OcrImage Crop)> batch,
+                                 IReadOnlyList<OcrLine> lines, bool swapToRgb)
     {
         int padded = 0;
         var widths = new int[batch.Length];
@@ -74,13 +72,12 @@ internal static class TextRecognizer
                                buffer, ((b * 3 + c) * InputHeight + y) * padded, cw);
         }
 
-        var tensor = new DenseTensor<float>(buffer, new[] { batch.Length, 3, InputHeight, padded });
-        var logits = Run(tensor, out int steps, out int classes);
+        using var run = new RecRun(buffer, batch.Length, padded);
 
         for (int b = 0; b < batch.Length; b++)
         {
             var line = lines[batch[b].Index];
-            var (text, score, chars) = Decode(logits, b, steps, classes, padded, widths[b],
+            var (text, score, chars) = Decode(run.Logits, b, run.Steps, run.Classes, padded, widths[b],
                                               line.Bounds.Left, line.Bounds.Width);
             line.Text = text;
             line.RecScore = score;
@@ -88,15 +85,41 @@ internal static class TextRecognizer
         }
     }
 
-    private static float[] Run(DenseTensor<float> input, out int steps, out int classes)
+    /// <summary>
+    /// 一次 rec 推理，输出保持在 ONNX Runtime 的原生缓冲里。
+    /// 之前是 AsTensor().ToArray()，等于把 batch × steps × 18710 个 float
+    /// 再往 LOH 上抄一份；解码只是顺序读一遍，直接用 span 即可。
+    /// Logits 的有效期就是本对象的生命周期，用完即弃，不要外传。
+    /// </summary>
+    private readonly ref struct RecRun
     {
-        var session = OnnxModels.Rec;
-        string inputName = session.InputMetadata.Keys.First();
-        using var results = session.Run(new[] { NamedOnnxValue.CreateFromTensor(inputName, input) });
-        var output = results.First().AsTensor<float>();
-        steps = output.Dimensions[1];
-        classes = output.Dimensions[2];
-        return output.ToArray();
+        private readonly RunOptions _runOptions;
+        private readonly OrtValue _input;
+        private readonly IDisposableReadOnlyCollection<OrtValue> _outputs;
+
+        public readonly ReadOnlySpan<float> Logits;
+        public readonly int Steps;
+        public readonly int Classes;
+
+        public RecRun(float[] input, int batch, int width)
+        {
+            var session = OnnxModels.Rec;
+            _runOptions = new RunOptions();
+            _input = OrtValue.CreateTensorValueFromMemory(input, new long[] { batch, 3, InputHeight, width });
+            _outputs = session.Run(_runOptions, session.InputNames, new[] { _input }, session.OutputNames);
+
+            var shape = _outputs[0].GetTensorTypeAndShape().Shape;
+            Steps = (int)shape[1];
+            Classes = (int)shape[2];
+            Logits = _outputs[0].GetTensorDataAsSpan<float>();
+        }
+
+        public void Dispose()
+        {
+            _outputs.Dispose();
+            _input.Dispose();
+            _runOptions.Dispose();
+        }
     }
 
     /// <summary>按高 48 等比缩放后的宽度。</summary>
@@ -125,7 +148,7 @@ internal static class TextRecognizer
     /// 每个字符的时间步区间线性映射回图像横坐标，得到可用于选字的字符边界。
     /// </summary>
     private static (string Text, double Score, IReadOnlyList<OcrChar> Chars) Decode(
-        float[] logits, int batchIndex, int steps, int classes,
+        ReadOnlySpan<float> logits, int batchIndex, int steps, int classes,
         int paddedWidth, int contentWidth, double originX, double spanWidth)
     {
         var charset = OnnxModels.Characters;

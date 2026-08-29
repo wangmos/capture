@@ -352,5 +352,8 @@ public sealed class CaptureSession
 
         if (ReferenceEquals(_active, this))
             _active = null;
+
+        // 冻结截图/导出位图/OCR 张量到这里已经全是垃圾，趁着空闲把它们还回去
+        Core.MemoryTrim.Schedule(() => IsActive);
     }
 }

@@ -72,6 +72,8 @@ public partial class ImageViewerWindow : Window
         {
             Layer.Detach();
             _textWindow?.Close();
+            // 长截图能到几千像素高，关掉之后这张图和它的标注就没人要了
+            Core.MemoryTrim.Schedule(() => Session.CaptureSession.IsActive);
         };
         LocationChanged += (_, _) => PositionTextWindow();
         SizeChanged += (_, _) => PositionTextWindow();

@@ -41,6 +41,17 @@ internal static class OnnxModels
             ExecutionMode = ExecutionMode.ORT_SEQUENTIAL,
         };
 
+        // 关掉 CPU 竞技场分配器（BFC arena）——这是本程序内存占用的头号来源。
+        // 竞技场按 16/32/64/128/256/512MB 翻倍向系统要大块，且只借不还：
+        // 进程活着就一直占着峰值。识别一张 2400x896 的截图峰值就是几百 MB，
+        // rec 的输出张量更是 batch × steps × 18710 类，一批能到 228MB。
+        // 本程序常驻托盘、每次截图都自动识别一次，于是占用只涨不落。
+        // 实测（三轮 det+rec 后强制完整 GC 仍保留的私有内存）：
+        //     竞技场开 → 2196MB      竞技场关 → 61MB
+        // 代价只有分配本身：典型检测慢约 5%，识别批几乎无差别。
+        // 对一个每次只跑几百毫秒的功能，这个交换毫无疑问是划算的。
+        opts.EnableCpuMemArena = false;
+
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var session = new InferenceSession(path, opts);
         TraceLog.Log($"OCR model loaded {fileName} in {sw.ElapsedMilliseconds}ms");

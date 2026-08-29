@@ -16,7 +16,11 @@ public partial class PinWindow : Window
 
         // 限制尺寸：不超过光标所在屏工作区的 80%，超出则等比缩小
         Loaded += (_, _) => ClampSize(image);
-        Closed += (_, _) => _openCount--;
+        Closed += (_, _) =>
+        {
+            _openCount--;
+            if (_openCount == 0) Core.MemoryTrim.Schedule(() => Session.CaptureSession.IsActive);
+        };
         _openCount++;
     }
 

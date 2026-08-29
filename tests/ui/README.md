@@ -25,6 +25,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\ui\test_number.ps1
 | `test_ocr_onnx.ps1` | OCR 全链路（模型加载、字典、识别） |
 | `test_viewer_edit.ps1` | 查看窗：打开、选工具、画标注、复制烧录图 |
 | `test_viewer_fixes.ps1` | 查看窗：窗口拖动、马赛克实时显示 |
+| `test_memory.ps1` | 连续截图的内存占用不随次数增长（ONNX 竞技场 + 会话后回收） |
 | `shot_*.ps1` | 截图辅助，用于人工检查界面外观 |
 
 ## 约定与坑

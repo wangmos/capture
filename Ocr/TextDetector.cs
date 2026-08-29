@@ -1,6 +1,5 @@
 using System.Windows;
 using Microsoft.ML.OnnxRuntime;
-using Microsoft.ML.OnnxRuntime.Tensors;
 using WeCapture.Core;
 
 namespace WeCapture.Ocr;
@@ -43,19 +42,17 @@ internal static class TextDetector
         int netH = Align32(img.Height * scale);
 
         var input = ImageOps.ToNormalizedChw(img.Bgra, img.Width, img.Height, netW, netH, Mean, Std, swapToRgb);
-        var tensor = new DenseTensor<float>(input, new[] { 1, 3, netH, netW });
 
+        // 直接在推理输出的原生内存上做后处理：概率图有 netW×netH 个 float
+        // （上限约 3.5M 个 = 14MB），ToArray() 会白白在 LOH 上再复制一份。
         var session = OnnxModels.Det;
-        string inputName = session.InputMetadata.Keys.First();
-
-        float[] prob;
-        using (var results = session.Run(new[] { NamedOnnxValue.CreateFromTensor(inputName, tensor) }))
+        List<(Point[] Quad, double Score)> raw;
+        using (var runOpts = new RunOptions())
+        using (var inputValue = OrtValue.CreateTensorValueFromMemory(input, new long[] { 1, 3, netH, netW }))
+        using (var outputs = session.Run(runOpts, session.InputNames, new[] { inputValue }, session.OutputNames))
         {
-            var output = results.First().AsTensor<float>();
-            prob = output.ToArray();
+            raw = DbPostProcessor.ExtractBoxes(outputs[0].GetTensorDataAsSpan<float>(), netW, netH);
         }
-
-        var raw = DbPostProcessor.ExtractBoxes(prob, netW, netH);
 
         // 网络坐标 → 图像坐标（x/y 分别换算：对齐到 32 后长宽比略有变化）
         double kx = (double)img.Width / netW;

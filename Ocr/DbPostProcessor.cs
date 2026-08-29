@@ -15,8 +15,11 @@ internal static class DbPostProcessor
     private const int MinBoxSide = 3;
     private const int MaxCandidates = 3000;
 
-    /// <summary>从概率图提取文本框（网络输入坐标系）。</summary>
-    public static List<(Point[] Quad, double Score)> ExtractBoxes(float[] prob, int w, int h)
+    /// <summary>
+    /// 从概率图提取文本框（网络输入坐标系）。
+    /// prob 直接指向推理输出的原生缓冲，不额外复制（整图概率图可达 14MB）。
+    /// </summary>
+    public static List<(Point[] Quad, double Score)> ExtractBoxes(ReadOnlySpan<float> prob, int w, int h)
     {
         var labels = new int[w * h];
         var result = new List<(Point[], double)>();
@@ -201,7 +204,7 @@ internal static class DbPostProcessor
     // ================= 打分 =================
 
     /// <summary>四边形内概率均值（扫描线填充，含阈值以下像素，等价于 PaddleOCR 的 box_score_fast）。</summary>
-    private static double PolygonMeanScore(float[] prob, int w, int h, Point[] quad)
+    private static double PolygonMeanScore(ReadOnlySpan<float> prob, int w, int h, Point[] quad)
     {
         int minY = Math.Max(0, (int)Math.Floor(quad.Min(p => p.Y)));
         int maxY = Math.Min(h - 1, (int)Math.Ceiling(quad.Max(p => p.Y)));
