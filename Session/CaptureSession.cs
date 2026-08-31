@@ -14,7 +14,7 @@ namespace WeCapture.Session;
 /// 一次截图会话的生命周期：截屏 → 覆盖层 → 交互 → 导出。
 /// 全局单例（Active 非空表示正在截图）。
 /// </summary>
-public sealed class CaptureSession
+public sealed class CaptureSession : Annotations.IMosaicSource
 {
     private static CaptureSession? _active;
     public static bool IsActive => _active != null;
@@ -24,7 +24,7 @@ public sealed class CaptureSession
     private readonly SessionModel _model;
     private readonly HoverDetector _hoverDetector = new();
     private readonly List<OverlayWindow> _windows = new();
-    private BitmapSource? _mosaicCache;
+    private readonly Dictionary<int, BitmapSource> _mosaicCache = new();
     private RectI _mosaicCacheSel;
     private bool _closing;
     private bool _longShotRunning;
@@ -116,7 +116,7 @@ public sealed class CaptureSession
         tb.ColorSelected += _model.SetDrawColor;
         tb.ThicknessSelected += _model.SetThickness;
         tb.FontSizeSelected += _model.SetFontSize;
-        tb.MosaicRadiusSelected += _model.SetMosaicRadius;
+        tb.MosaicBlockSelected += _model.SetMosaicBlock;
     }
 
     private void OnTextEditRequested(PointI pos)
@@ -183,23 +183,30 @@ public sealed class CaptureSession
     {
         if (_model.Selection is not RectI sel || sel.IsEmpty)
             throw new InvalidOperationException("当前无有效选区");
-        return ImageExporter.Render(_monitors, sel, _model.Annotations, GetMosaicImage());
+        return ImageExporter.Render(_monitors, sel, _model.Annotations, this);
     }
 
-    /// <summary>马赛克源图：懒加载并按选区缓存（选区变化时重建）。</summary>
-    public BitmapSource? GetMosaicImage()
+    /// <summary>
+    /// 马赛克底图：按 选区 × 块大小 缓存。
+    /// 只有真的有那个粒度的马赛克要画时才会来问，所以不需要额外的"需不需要"判断——
+    /// 没人问就不会生成。选区一变整批作废。
+    /// </summary>
+    public BitmapSource? GetMosaic(int blockPx)
     {
-        bool needed = _model.Annotations.Any(a => a is MosaicAnnotation)
-            || (_model.DragMode == DragMode.Draw && _model.ActiveTool == Tool.Mosaic);
-        if (!needed) return null;
         if (_model.Selection is not RectI sel || sel.IsEmpty) return null;
 
-        if (_mosaicCache == null || _mosaicCacheSel != sel)
+        if (_mosaicCacheSel != sel)
         {
-            _mosaicCache = MosaicImageFactory.Create(_monitors, sel);
+            _mosaicCache.Clear();
             _mosaicCacheSel = sel;
         }
-        return _mosaicCache;
+
+        if (!_mosaicCache.TryGetValue(blockPx, out var img))
+        {
+            img = MosaicImageFactory.Create(_monitors, sel, blockPx);
+            _mosaicCache[blockPx] = img;
+        }
+        return img;
     }
 
     // ================= 动作 =================
@@ -341,7 +348,7 @@ public sealed class CaptureSession
         _windows.Clear();
 
         _monitors.Dispose();
-        _mosaicCache = null;
+        _mosaicCache.Clear();
 
         if (ReferenceEquals(_active, this))
             _active = null;

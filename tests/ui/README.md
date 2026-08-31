@@ -25,12 +25,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\ui\test_number.ps1
 | `test_ocr_onnx.ps1` | OCR 全链路（模型加载、字典、识别） |
 | `test_viewer_edit.ps1` | 查看窗：打开、选工具、画标注、复制烧录图 |
 | `test_viewer_fixes.ps1` | 查看窗：窗口拖动、马赛克实时显示 |
+| `test_mosaic.ps1` | 马赛克粒度三档确实改变输出（量导出图里的块间距） |
 | `test_memory.ps1` | 连续截图的内存占用不随次数增长（ONNX 竞技场 + 会话后回收）。按 `I` 显式触发取字，不依赖 `AutoTextSelect` |
 | `shot_*.ps1` | 截图辅助，用于人工检查界面外观 |
 
 ## 约定与坑
 
 - **脚本必须是纯 ASCII**：PowerShell 5.1 按 ANSI 读取 `.ps1`，中文要用 `[char]` 拼。
+- **样式子面板的坐标也在日志里**：`ToolbarRects` 行末尾追加 `style0=x,y style1=… `，
+  对应当前工具的颜色/线宽/字号/马赛克粒度圆点。没有这几个坐标就没法自动化验证
+  这些设置真的起作用——马赛克粒度就曾经整整一版是摆设而没人发现。
 - **按钮坐标一律从日志读**，不要硬编码。工具条右对齐且按内容伸缩，新增一个按钮
   会让它左侧所有按钮平移；查看窗同理。应用会输出 `ToolbarRects …` 与
   `ViewerRects …` 两行坐标（物理像素），脚本从中解析。

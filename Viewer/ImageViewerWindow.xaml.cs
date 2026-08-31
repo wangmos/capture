@@ -20,7 +20,7 @@ namespace WeCapture.Viewer;
 /// 支持缩放、拖动浏览、与截图时一致的标注工具，以及"识别可见区域 / 全文识别"。
 /// 标注坐标一律是图片像素，视图层负责按当前缩放换算。
 /// </summary>
-public partial class ImageViewerWindow : Window
+public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
 {
     private const double MinZoom = 0.05;
     private const double MaxZoom = 8.0;
@@ -32,7 +32,8 @@ public partial class ImageViewerWindow : Window
     private Button? _undoButton;
 
     private double _zoom = 1.0;
-    private BitmapSource? _mosaic;
+    private readonly Dictionary<int, BitmapSource> _mosaicByBlock = new();
+    private byte[]? _mosaicSourcePixels;
     private OcrResultWindow? _textWindow;
 
     // 拖动浏览
@@ -408,7 +409,7 @@ public partial class ImageViewerWindow : Window
         {
             dc.DrawImage(_image, new Rect(0, 0, _image.PixelWidth, _image.PixelHeight));
             var env = new RenderEnv(new RectI(0, 0, _image.PixelWidth, _image.PixelHeight),
-                                    EnsureMosaic(), 1.0);
+                                    this, 1.0);
             foreach (var a in _editor.Annotations)
                 a.Render(dc, in env);
         }
@@ -419,18 +420,29 @@ public partial class ImageViewerWindow : Window
         return rtb;
     }
 
-    /// <summary>马赛克需要一张预先块化的整图，按需生成一次。</summary>
-    private BitmapSource EnsureMosaic()
+    /// <summary>马赛克需要一张预先块化的整图，按块大小各生成一次并缓存。</summary>
+    public BitmapSource? GetMosaic(int blockPx)
     {
-        if (_mosaic != null) return _mosaic;
+        if (_mosaicByBlock.TryGetValue(blockPx, out var cached)) return cached;
 
-        var conv = new FormatConvertedBitmap(_image, PixelFormats.Bgra32, null, 0);
-        var buf = new byte[_image.PixelWidth * 4 * _image.PixelHeight];
-        conv.CopyPixels(buf, _image.PixelWidth * 4, 0);
-        _mosaic = MosaicImageFactory.CreateFrom(buf, _image.PixelWidth, _image.PixelHeight);
+        // 原图像素只取一次，不同粒度共用
+        if (_mosaicSourcePixels == null)
+        {
+            var conv = new FormatConvertedBitmap(_image, PixelFormats.Bgra32, null, 0);
+            _mosaicSourcePixels = new byte[_image.PixelWidth * 4 * _image.PixelHeight];
+            conv.CopyPixels(_mosaicSourcePixels, _image.PixelWidth * 4, 0);
+        }
 
-        Layer.SetMosaic(_mosaic);
-        return _mosaic;
+        var img = MosaicImageFactory.CreateFrom(_mosaicSourcePixels, _image.PixelWidth, _image.PixelHeight, blockPx);
+        _mosaicByBlock[blockPx] = img;
+        return img;
+    }
+
+    /// <summary>选中马赛克工具时先把底图备好，免得第一笔拖拽时卡一下。</summary>
+    private void EnsureMosaic()
+    {
+        GetMosaic(MosaicImageFactory.DefaultBlockPx);
+        Layer.SetMosaic(this);
     }
 
     // ================= 文字识别 =================

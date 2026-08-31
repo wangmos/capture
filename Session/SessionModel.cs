@@ -25,7 +25,9 @@ public sealed class SessionModel
     public Color DrawColor { get; set; } = Color.FromRgb(0xFF, 0x3B, 0x30);
     public double ThicknessPx { get; set; } = 5;
     public double FontSizePx { get; set; } = 24;
-    public double MosaicRadiusPx { get; set; } = 20;
+    /// <summary>马赛克块大小（物理像素）。原名 MosaicRadiusPx——它从来不是半径，
+    /// 而且当时压根没被渲染读取，改名以免再被当成线宽之类的东西。</summary>
+    public double MosaicBlockPx { get; set; } = WeCapture.Annotations.MosaicImageFactory.DefaultBlockPx;
 
     // ---------- 标注 ----------
     public List<Annotation> Annotations { get; } = new();
@@ -502,7 +504,7 @@ public sealed class SessionModel
             },
             Tool.Mosaic when SizeOk(_anchor, gpt) => new MosaicAnnotation
             {
-                P1 = _anchor, P2 = gpt,
+                P1 = _anchor, P2 = gpt, BlockPx = (int)MosaicBlockPx,
             },
             _ => null,
         };
@@ -755,9 +757,9 @@ public sealed class SessionModel
         RaiseChanged();
     }
 
-    public void SetMosaicRadius(double px)
+    public void SetMosaicBlock(double px)
     {
-        MosaicRadiusPx = px;
+        MosaicBlockPx = px;
         RaiseChanged();
     }
 
@@ -808,7 +810,7 @@ public sealed class SessionModel
             Tool.Ellipse => new EllipseAnnotation { P1 = _drawStart, P2 = gpt, Color = DrawColor, ThicknessPx = ThicknessPx },
             Tool.Arrow => new ArrowAnnotation { From = _drawStart, To = gpt, Color = DrawColor, ThicknessPx = ThicknessPx },
             Tool.Pen => new FreehandAnnotation { Points = _strokePoints, Color = DrawColor, ThicknessPx = ThicknessPx },
-            Tool.Mosaic => new MosaicAnnotation { P1 = _drawStart, P2 = gpt },
+            Tool.Mosaic => new MosaicAnnotation { P1 = _drawStart, P2 = gpt, BlockPx = (int)MosaicBlockPx },
             _ => null,
         };
     }

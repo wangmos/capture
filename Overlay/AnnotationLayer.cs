@@ -145,7 +145,7 @@ public sealed class AnnotationLayer : FrameworkElement
             dc.PushClip(new RectangleGeometry(clipLocal));
             dc.PushTransform(new System.Windows.Media.TranslateTransform(-vb.X, -vb.Y));
 
-            var env = new RenderEnv(sel2, _session?.GetMosaicImage(), 1.0);
+            var env = new RenderEnv(sel2, _session, 1.0);
             foreach (var a in m.Annotations)
                 a.Render(dc, in env);
 

@@ -20,7 +20,8 @@ public partial class ToolbarControl : UserControl
     };
     private static readonly double[] Thicknesses = { 3, 5, 8 };
     private static readonly double[] FontSizes = { 20, 28, 36 };
-    private static readonly double[] MosaicRadii = { 12, 20, 32 };
+    /// <summary>可选的马赛克块大小（物理像素），直接决定马赛克的粗细。</summary>
+    private static readonly double[] MosaicBlocks = { 12, 20, 32 };
 
     private readonly Dictionary<Tool, ToggleButton> _toolButtons = new();
     private readonly Button _undoButton;
@@ -38,7 +39,7 @@ public partial class ToolbarControl : UserControl
     public event Action<Color>? ColorSelected;
     public event Action<double>? ThicknessSelected;
     public event Action<double>? FontSizeSelected;
-    public event Action<double>? MosaicRadiusSelected;
+    public event Action<double>? MosaicBlockSelected;
 
     public ToolbarControl()
     {
@@ -189,7 +190,7 @@ public partial class ToolbarControl : UserControl
         _undoButton.IsEnabled = model.CanUndo;
         _undoButton.Opacity = model.CanUndo ? 1.0 : 0.4;
 
-        string key = $"{model.ActiveTool}|{model.DrawColor}|{model.ThicknessPx}|{model.FontSizePx}|{model.MosaicRadiusPx}";
+        string key = $"{model.ActiveTool}|{model.DrawColor}|{model.ThicknessPx}|{model.FontSizePx}|{model.MosaicBlockPx}";
         if (key == _lastPanelKey) return;
         _lastPanelKey = key;
 
@@ -264,7 +265,7 @@ public partial class ToolbarControl : UserControl
                 break;
 
             case Tool.Mosaic:
-                foreach (var r in MosaicRadii)
+                foreach (var r in MosaicBlocks)
                 {
                     double d = r / 2.5;
                     var holder = MakeDot(16, null, false);
@@ -275,10 +276,10 @@ public partial class ToolbarControl : UserControl
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center,
                     };
-                    if (Math.Abs(r - model.MosaicRadiusPx) < 0.1)
+                    if (Math.Abs(r - model.MosaicBlockPx) < 0.1)
                         MarkSelected(holder);
                     var rr = r;
-                    holder.MouseLeftButtonUp += (_, _) => MosaicRadiusSelected?.Invoke(rr);
+                    holder.MouseLeftButtonUp += (_, _) => MosaicBlockSelected?.Invoke(rr);
                     StylePanel.Children.Add(holder);
                 }
                 break;
@@ -298,6 +299,12 @@ public partial class ToolbarControl : UserControl
             AppendRect(sb, tool.ToString(), btn);
         foreach (var (name, btn) in NamedButtons())
             AppendRect(sb, name, btn);
+
+        // 样式子面板（颜色/线宽/字号/马赛克粒度）也记下来：这些是真会影响输出的设置，
+        // 不给坐标就没法写自动化回归——马赛克粒度曾经整整一版都是摆设，没人发现。
+        for (int i = 0; i < StylePanel.Children.Count; i++)
+            if (StylePanel.Children[i] is FrameworkElement fe)
+                AppendRect(sb, $"style{i}", fe);
 
         string s = sb.ToString();
         if (s == _lastRectLog) return;

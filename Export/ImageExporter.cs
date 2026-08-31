@@ -10,7 +10,7 @@ namespace WeCapture.Export;
 public static class ImageExporter
 {
     public static BitmapSource Render(MonitorSet monitors, RectI sel,
-        IReadOnlyList<Annotation> annotations, BitmapSource? mosaic)
+        IReadOnlyList<Annotation> annotations, IMosaicSource? mosaic)
     {
         if (sel.IsEmpty)
             throw new ArgumentException("选区为空", nameof(sel));

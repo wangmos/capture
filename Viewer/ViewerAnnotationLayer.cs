@@ -13,7 +13,7 @@ namespace WeCapture.Viewer;
 public sealed class ViewerAnnotationLayer : FrameworkElement
 {
     private ViewerEditor? _editor;
-    private BitmapSource? _mosaic;
+    private IMosaicSource? _mosaic;
     private int _imageW, _imageH;
 
     /// <summary>当前缩放比例（图片像素 → 显示像素）。</summary>
@@ -22,7 +22,7 @@ public sealed class ViewerAnnotationLayer : FrameworkElement
     /// <summary>最近一次鼠标位置（图片坐标），用于绘制拖拽预览。</summary>
     public PointI LastMouse { get; set; }
 
-    public void Attach(ViewerEditor editor, int imageWidth, int imageHeight, BitmapSource? mosaic)
+    public void Attach(ViewerEditor editor, int imageWidth, int imageHeight, IMosaicSource? mosaic)
     {
         Detach();
         _editor = editor;
@@ -32,8 +32,8 @@ public sealed class ViewerAnnotationLayer : FrameworkElement
         editor.Changed += InvalidateVisual;
     }
 
-    /// <summary>装入马赛克源图。不要用重新 Attach 的方式做——那会把 Changed 事件重复订阅。</summary>
-    public void SetMosaic(BitmapSource mosaic)
+    /// <summary>装入马赛克源。不要用重新 Attach 的方式做——那会把 Changed 事件重复订阅。</summary>
+    public void SetMosaic(IMosaicSource mosaic)
     {
         _mosaic = mosaic;
         InvalidateVisual();

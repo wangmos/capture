@@ -4,8 +4,18 @@ using WeCapture.Core;
 
 namespace WeCapture.Annotations;
 
-/// <summary>渲染上下文：选区（全局 px）、马赛克源图、文字 PixelsPerDip。</summary>
-public readonly record struct RenderEnv(RectI Selection, BitmapSource? Mosaic, double PixelsPerDip);
+/// <summary>
+/// 按块大小提供"整块预先块化"的底图。
+/// 每条马赛克标注记着自己画下时的块大小，所以这里必须能按大小分别取图，
+/// 否则改一次粒度会把之前画的马赛克也一起改掉。实现方按 选区 × 块大小 缓存。
+/// </summary>
+public interface IMosaicSource
+{
+    BitmapSource? GetMosaic(int blockPx);
+}
+
+/// <summary>渲染上下文：选区（全局 px）、马赛克源、文字 PixelsPerDip。</summary>
+public readonly record struct RenderEnv(RectI Selection, IMosaicSource? Mosaic, double PixelsPerDip);
 
 /// <summary>标注基类。坐标一律为虚拟屏全局物理像素；裁剪/平移由渲染方负责。</summary>
 public abstract class Annotation
