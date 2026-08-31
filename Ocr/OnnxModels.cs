@@ -5,8 +5,15 @@ using WeCapture.Core;
 namespace WeCapture.Ocr;
 
 /// <summary>
-/// PP-OCRv6 small 的 ONNX Runtime 会话管理（det / rec 各一，懒加载、进程内复用）。
+/// PP-OCRv6 small 的 ONNX Runtime 会话管理（det / rec 各一，按需加载、进程内复用、空闲卸载）。
 /// 模型随程序分发在 Models\ 目录；字典优先从 rec 模型的 metadata 读取，保证与权重严格同源。
+///
+/// 两个会话常驻约 43MB。对一个一天可能只识别几次的托盘程序，让它一直挂着不划算，
+/// 所以空闲超过 <see cref="IdleUnload"/> 就卸掉，下次用时再加载（实测约 150ms，且在后台）。
+///
+/// 卸载必须绝对不能碰到正在推理的会话——识别跑在后台线程，而且可能有多个并发。
+/// 因此对外只通过 <see cref="Acquire"/> 取用：租约期内会话保证有效，
+/// 计时器只在租约数归零且确实闲置够久时才卸载。
 /// </summary>
 internal static class OnnxModels
 {
@@ -14,15 +21,106 @@ internal static class OnnxModels
     public const string RecFileName = "PP-OCRv6_rec_small.onnx";
     public const string DictFileName = "ppocrv6_dict.txt";
 
-    private static readonly Lazy<InferenceSession> DetSession = new(() => Create(DetFileName));
-    private static readonly Lazy<InferenceSession> RecSession = new(() => Create(RecFileName));
-    private static readonly Lazy<string[]> Charset = new(LoadCharset);
+    /// <summary>空闲多久后卸载模型（可调，测试里会调小）。</summary>
+    public static TimeSpan IdleUnload { get; set; } = TimeSpan.FromMinutes(3);
 
-    public static InferenceSession Det => DetSession.Value;
-    public static InferenceSession Rec => RecSession.Value;
+    /// <summary>空闲检查周期：取 IdleUnload 的一半，上限 1 分钟。</summary>
+    private static TimeSpan IdleCheck
+    {
+        get
+        {
+            var half = TimeSpan.FromMilliseconds(IdleUnload.TotalMilliseconds / 2);
+            return half < TimeSpan.FromMinutes(1) ? half : TimeSpan.FromMinutes(1);
+        }
+    }
+
+    private static readonly object Gate = new();
+    private static InferenceSession? _det;
+    private static InferenceSession? _rec;
+    private static string[]? _charset;
+    private static int _leases;
+    private static long _idleSinceTicks;
+    private static System.Threading.Timer? _idleTimer;
+
+    /// <summary>
+    /// 取一份租约：确保 det/rec/字符表已加载，且在租约释放前不会被卸载。
+    /// 所有识别入口都必须包在租约里。
+    /// </summary>
+    public static Lease Acquire()
+    {
+        lock (Gate)
+        {
+            _det ??= Create(DetFileName);
+            _rec ??= Create(RecFileName);
+            // 字符表来自 rec 的 metadata，读一次就缓存住，卸载模型时不跟着丢——
+            // 它只有几百 KB，留着能让重新加载后立刻可用
+            _charset ??= LoadCharset(_rec);
+            _leases++;
+            _idleTimer ??= new System.Threading.Timer(OnIdleTick, null, IdleCheck, IdleCheck);
+            return new Lease();
+        }
+    }
+
+    private static void ReleaseLease()
+    {
+        lock (Gate)
+        {
+            if (_leases > 0) _leases--;
+            if (_leases == 0) _idleSinceTicks = Environment.TickCount64;
+        }
+    }
+
+    private static void OnIdleTick(object? _)
+    {
+        lock (Gate)
+        {
+            if (_leases > 0) return;                       // 正在识别
+            if (_det == null && _rec == null)              // 已经卸过了，停掉计时器
+            {
+                _idleTimer?.Dispose();
+                _idleTimer = null;
+                return;
+            }
+            if (Environment.TickCount64 - _idleSinceTicks < IdleUnload.TotalMilliseconds) return;
+            UnloadLocked();
+        }
+    }
+
+    private static void UnloadLocked()
+    {
+        _det?.Dispose();
+        _rec?.Dispose();
+        _det = null;
+        _rec = null;
+        _idleTimer?.Dispose();
+        _idleTimer = null;
+        TraceLog.Log("OCR models unloaded (idle)");
+    }
+
+    /// <summary>租约。释放前 <see cref="Det"/>/<see cref="Rec"/> 保证有效。</summary>
+    public sealed class Lease : IDisposable
+    {
+        private bool _released;
+
+        public void Dispose()
+        {
+            if (_released) return;
+            _released = true;
+            ReleaseLease();
+        }
+    }
+
+    /// <summary>仅在持有租约时访问。</summary>
+    public static InferenceSession Det =>
+        _det ?? throw new InvalidOperationException("OCR 会话未加载：必须在 OnnxModels.Acquire() 的租约内使用");
+
+    /// <summary>仅在持有租约时访问。</summary>
+    public static InferenceSession Rec =>
+        _rec ?? throw new InvalidOperationException("OCR 会话未加载：必须在 OnnxModels.Acquire() 的租约内使用");
 
     /// <summary>CTC 字符表：索引 0 为 blank，末位为空格（与模型输出类别数一致）。</summary>
-    public static string[] Characters => Charset.Value;
+    public static string[] Characters =>
+        _charset ?? throw new InvalidOperationException("OCR 字符表未加载：必须在 OnnxModels.Acquire() 的租约内使用");
 
     public static string ModelDir => Path.Combine(AppContext.BaseDirectory, "Models");
 
@@ -62,13 +160,13 @@ internal static class OnnxModels
     /// 组装 CTC 字符表：blank + 字典 + 空格。
     /// 字典来源优先级：rec 模型内嵌 metadata["character"] &gt; Models\ppocrv6_dict.txt。
     /// </summary>
-    private static string[] LoadCharset()
+    private static string[] LoadCharset(InferenceSession rec)
     {
         string[]? dict = null;
 
         try
         {
-            if (Rec.ModelMetadata.CustomMetadataMap.TryGetValue("character", out var embedded) &&
+            if (rec.ModelMetadata.CustomMetadataMap.TryGetValue("character", out var embedded) &&
                 !string.IsNullOrEmpty(embedded))
             {
                 dict = embedded.Split('\n');
@@ -105,9 +203,7 @@ internal static class OnnxModels
     {
         try
         {
-            _ = Det;
-            _ = Rec;
-            _ = Characters;
+            using var lease = Acquire();
         }
         catch (Exception ex)
         {

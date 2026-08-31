@@ -46,6 +46,11 @@ public class MemSim {
     var u=new INPUT(); u.type=0; u.u.mi.dwFlags=0x0004; SendInput(1,new[]{u},Marshal.SizeOf(typeof(INPUT)));
     System.Threading.Thread.Sleep(120);
   }
+  public static void Key(ushort vk) {
+    var d=new INPUT(); d.type=1; d.u.ki.wVk=vk; SendInput(1,new[]{d},Marshal.SizeOf(typeof(INPUT)));
+    var u=new INPUT(); u.type=1; u.u.ki.wVk=vk; u.u.ki.dwFlags=0x0002; SendInput(1,new[]{u},Marshal.SizeOf(typeof(INPUT)));
+    System.Threading.Thread.Sleep(150);
+  }
   public static void Esc() {
     var d=new INPUT(); d.type=1; d.u.ki.wVk=0x1B; SendInput(1,new[]{d},Marshal.SizeOf(typeof(INPUT)));
     var u=new INPUT(); u.type=1; u.u.ki.wVk=0x1B; u.u.ki.dwFlags=0x0002; SendInput(1,new[]{u},Marshal.SizeOf(typeof(INPUT)));
@@ -94,8 +99,12 @@ for ($r = 1; $r -le $Rounds; $r++) {
   if (-not $ok) { Write-Output "round $r OVERLAY_TIMEOUT"; 1..4 | ForEach-Object { [MemSim]::Esc() }; continue }
   Start-Sleep -Milliseconds 250
 
-  # a region wide enough that AutoTextSelect runs a real detect+recognize pass
+  # a region wide enough for a real detect+recognize pass
   [MemSim]::Drag(400, 300, 1900, 1150, 18)
+
+  # Explicitly enter text-select mode ('I') to force one OCR pass. Do not rely on
+  # AutoTextSelect - it defaults to off now, and the whole point of this test is the OCR path.
+  [MemSim]::Key(0x49)
 
   for ($i = 0; $i -lt 200; $i++) {
     Start-Sleep -Milliseconds 100

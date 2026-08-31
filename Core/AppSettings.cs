@@ -10,8 +10,12 @@ public sealed class AppSettings
     public bool AutoStart { get; set; }
     public string? LastSaveDir { get; set; }
 
-    /// <summary>框选完成后自动进入取字模式（后台识别一次，可直接在图上选文字）。</summary>
-    public bool AutoTextSelect { get; set; } = true;
+    /// <summary>
+    /// 框选完成后自动进入取字模式（后台识别一次，可直接在图上选文字）。
+    /// 默认关：开着的话每次截图都要跑一遍完整 OCR，峰值几百 MB，而多数截图只是要张图。
+    /// 需要选字时按 I 或点工具条上的取字按钮，代价只是多一下点击。
+    /// </summary>
+    public bool AutoTextSelect { get; set; }
 
     /// <summary>截图界面内的快捷键，动作名 → 组合键文本；缺失项用默认值。</summary>
     public Dictionary<string, string>? Shortcuts { get; set; }

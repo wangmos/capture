@@ -27,6 +27,9 @@ public static class OcrService
     /// <summary>识别整块图像：检测 + 识别，返回带字符位置的完整结果。</summary>
     public static OcrResult Recognize(OcrImage image)
     {
+        // 租约期内模型保证已加载且不会被空闲卸载线程抽走
+        using var lease = OnnxModels.Acquire();
+
         var sw = Stopwatch.StartNew();
         var img = Preprocess(image);
 
@@ -64,6 +67,8 @@ public static class OcrService
     /// <summary>固定区域识别：不跑检测，整块当作一行送 rec。</summary>
     public static string RecognizeFixedRegion(OcrImage image)
     {
+        using var lease = OnnxModels.Acquire();
+
         var img = Preprocess(image);
         var (text, _, _) = TextRecognizer.RecognizeSingle(img, SwapToRgb);
         return text;
