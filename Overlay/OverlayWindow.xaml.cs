@@ -355,13 +355,13 @@ public partial class OverlayWindow : Window
         }), System.Windows.Threading.DispatcherPriority.Input);
     }
 
-    private void CommitTextIfEditing()
+    public void CommitTextIfEditing(bool restoreFocus = true)
     {
         if (TextEdit.Visibility != Visibility.Visible) return;
         string text = TextEdit.Text;
         TextEdit.Visibility = Visibility.Hidden;
         Model.CommitText(text);
-        Refocus();
+        if (restoreFocus) Refocus();
     }
 
     /// <summary>文本框隐藏后收回键盘焦点，避免焦点悬空导致前台被其他窗口抢走。</summary>

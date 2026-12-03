@@ -4,7 +4,7 @@
 
 在此之上补了几件微信没有、但用起来很需要的能力：**图上直接拖选文字**、**应用驱动的长截图**，以及一个**可继续编辑的图片查看窗**。
 
-- WPF / .NET 10，单项目，无外部服务
+- WPF / .NET 10；截图与 OCR 离线运行，翻译可选接入大模型 API
 - OCR 使用 PP-OCRv6 small，跑在 ONNX Runtime 上，**完全离线**
 - 界面文案为中文
 
@@ -40,6 +40,22 @@
 选好区域后点长截图（`Ctrl+L`），**应用自己驱动目标窗口滚动**并逐帧拼接。
 
 不预设滚动步长：由实测位移反推该应用一格滚轮等于多少像素，把每步稳定在视口高度的 45%。定位不可信时回滚一步、步长减半重试，重试仍失败就明确报错——**绝不输出一张静默拼错的图**。跨帧不动的顶部/底部区带会被识别为固定表头表尾并排除，避免重复拼接。
+
+### 图片原位翻译
+
+截图工具条和图片查看窗新增 **「译」图标**。首次使用打开翻译设置，填入 API Key 后即可翻译；也可从托盘设置的「翻译设置」或查看窗的同名按钮进入。
+
+**截图时点击「译」，直接在当前框选范围内翻译，保持截图模式，不打开图片查看窗或全文识别窗。** 翻译完成即可使用截图工具条复制、保存或钉住，输出的是已覆盖译文的图片。
+
+- 内置 DeepSeek、OpenAI、通义千问（百炼）、Kimi / Moonshot、硅基流动、Google Gemini，以及自定义 OpenAI 兼容接口（包括本地模型）。各服务分别记住地址、模型和密钥；预设模型、地址均可修改。
+- 默认自动识别原文语言并译为简体中文，支持选择或输入其他目标语言。「测试连接」只发送 `Hello`，用于检查当前填写的配置。
+- 本地 OCR 定位原文，**只将识别文本发送给 API，不上传截图**。返回结果按行编号校验；缺行、重复编号、截断、失败和取消均不改动图片。
+- 根据原文字周边像素插值修复背景，再按原文字区域自动换行、缩小字号并覆盖译文；区域外像素保留。纯色、渐变截图效果较好，照片、复杂底纹、倾斜/竖排文字及 OCR 漏字不能保证完全无痕；译文过长时字号会变小。
+- 翻译作为一次完整操作，可用撤销按钮 / `Ctrl+Z` 恢复；继续标注、复制、保存、钉住时均包含译文。翻译期间锁定选区与导出，进度显示在截图工具条；再次点击「译」或按 `Esc` 可取消且保留选区，退出截图也会取消请求。
+- API Key 使用 Windows DPAPI 按当前账户加密保存，拷贝设置到其他账户后需重新填写。服务可能按调用计费；程序不附带密钥。
+- 接口使用 OpenAI Chat Completions 协议，地址可填写基础路径或完整 `/chat/completions` 路径。网络连接/超时失败后尝试一次 `http://127.0.0.1:3067` 代理；不修改系统代理，不重试鉴权或额度错误。本地接口不尝试代理。
+
+预设依据官方文档：[DeepSeek](https://api-docs.deepseek.com/)、[OpenAI](https://developers.openai.com/api/docs/models/gpt-4.1-mini)、[百炼](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)、[Kimi](https://platform.kimi.com/docs/api/chat)、[硅基流动](https://docs.siliconflow.cn/docs/api/chat-completions-post)、[Gemini](https://aistudio.google.com/docs/openai)。模型可用性以各服务当前账户权限为准。
 
 ### 图片查看 / 编辑窗
 
@@ -86,11 +102,11 @@ dotnet publish WeCapture.csproj -c Release -o publish --self-contained false
 
 ## 测试
 
-没有单元测试框架，行为由 `tests/ui/` 下的 PowerShell 脚本驱动真实进程验证——启动应用、用 `SendInput` 操作界面、对日志与剪贴板做断言。详见 [tests/ui/README.md](tests/ui/README.md)。
+新增无第三方测试框架的非交互回归程序，以及仅使用 Windows UIAutomation 的翻译界面测试。测试使用本机模拟 API，不消耗云端额度，不更改真实设置或终止正在运行的 WeCapture。历史 `SendInput` 脚本保留作参考，按当前 UIA 规则不运行。详见 [tests/ui/README.md](tests/ui/README.md)。
 
 ```powershell
-taskkill /F /IM WeCapture.exe
-powershell -NoProfile -ExecutionPolicy Bypass -File tests\ui\test_number.ps1
+dotnet run --project tests/Regression/Regression.csproj
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/ui/test_translation_uia.ps1
 ```
 
 ## 实现要点

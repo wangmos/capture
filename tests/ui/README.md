@@ -1,5 +1,24 @@
 # UI 驱动测试
 
+## 当前测试入口（UIA / 非交互）
+
+按项目当前要求，不再执行下面历史章节中的 SendInput、全局鼠标键盘和终止常驻进程脚本。
+
+```powershell
+# 全部非交互回归：API 协议/错误/取消、密钥加密、背景修复、导出、撤销、OCR、标注、框选、快捷键、拼接
+dotnet run --project tests/Regression/Regression.csproj
+# 开发时仅检查翻译模块
+dotnet run --project tests/Regression/Regression.csproj -- --translation-only
+# UIA：启动独立测试宿主，用 Invoke / Value / Window 控件模式验证真实界面
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/ui/test_translation_uia.ps1
+# 截图原位翻译：真实会话/标注层/工具条，合成显示器避免抢占用户桌面
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/ui/test_capture_translation_uia.ps1
+```
+
+测试宿主不注册热键、不加入常驻程序的单实例互斥、不写真实配置、不改剪贴板。模拟 API 仅监听随机本机端口；不会连接云端。生成的前后对照与 UIA 最终导出图片保存在 `%TEMP%\WeCapture-translation-tests`。真实供应商接口需要用户填写自己的密钥后通过「测试连接」验证。
+
+## 历史脚本（当前规则下不执行）
+
 本项目没有单元测试框架。行为由这些 PowerShell 脚本驱动真实进程来验证：
 启动 `WeCapture.exe --capture`，用 `SendInput` 操作界面，再对 `%TEMP%\wec_log.txt`
 的新增日志行和剪贴板内容做断言。

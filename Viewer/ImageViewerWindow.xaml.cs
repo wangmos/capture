@@ -12,6 +12,7 @@ using WeCapture.Native;
 using WeCapture.Ocr;
 using WeCapture.Session;
 using WeCapture.Toolbar;
+using WeCapture.Translation;
 
 namespace WeCapture.Viewer;
 
@@ -35,6 +36,10 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
     private readonly Dictionary<int, BitmapSource> _mosaicByBlock = new();
     private byte[]? _mosaicSourcePixels;
     private OcrResultWindow? _textWindow;
+    private CancellationTokenSource? _translationCancellation;
+    private bool _closed;
+    private bool _ocrBusy;
+    private int _translationCount;
 
     // 拖动浏览
     private bool _panning;
@@ -51,6 +56,8 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
 
         _image = image;
         _settings = settings;
+        TranslateButton.Content = ToolIcons.Translate();
+        TranslationStatus.Text = "目标语言：" + settings.Translation.TargetLanguage;
         TitleText.Text = title;
         SizeText.Text = $"{image.PixelWidth} × {image.PixelHeight}";
 
@@ -71,6 +78,8 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
         PreviewKeyDown += OnKey;
         Closed += (_, _) =>
         {
+            _closed = true;
+            _translationCancellation?.Cancel();
             Layer.Detach();
             _textWindow?.Close();
             // 长截图能到几千像素高，关掉之后这张图和它的标注就没人要了
@@ -129,6 +138,8 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
             IsEnabled = false,
         };
         _undoButton.Click += (_, _) => _editor.Undo();
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_undoButton, "UndoButton");
+        System.Windows.Automation.AutomationProperties.SetName(_undoButton, "撤销");
         ToolsRow.Children.Add(_undoButton);
 
         var colors = new[]
@@ -191,6 +202,13 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
 
     private void OnEditorChanged()
     {
+        int count = _editor.Annotations.Count(a => a is TranslationAnnotation);
+        if (count != _translationCount)
+        {
+            _translationCount = count;
+            _mosaicSourcePixels = null;
+            _mosaicByBlock.Clear();
+        }
         foreach (var (tool, btn) in _toolButtons)
             btn.IsChecked = _editor.ActiveTool == tool;
         if (_undoButton != null) _undoButton.IsEnabled = _editor.CanUndo;
@@ -397,6 +415,74 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
         _editor.AddText(_textAt, text);
     }
 
+    private void OnTranslationSettings(object sender, RoutedEventArgs e)
+    {
+        new TranslationSettingsWindow(_settings) { Owner = this }.ShowDialog();
+        TranslationStatus.Text = "目标语言：" + _settings.Translation.TargetLanguage;
+    }
+
+    private void OnTranslate(object sender, RoutedEventArgs e) => TranslateImage();
+    private void OnCancelTranslation(object sender, RoutedEventArgs e) => _translationCancellation?.Cancel();
+
+    public async void TranslateImage()
+    {
+        if (_translationCancellation != null || _ocrBusy || _closed) return;
+        try { _settings.Translation.Validate(); }
+        catch (Exception)
+        {
+            if (new TranslationSettingsWindow(_settings) { Owner = this }.ShowDialog() != true) return;
+        }
+        CommitTextIfEditing();
+        using var cancellation = new CancellationTokenSource();
+        _translationCancellation = cancellation;
+        var token = cancellation.Token;
+        SetTranslationBusy(true);
+        try
+        {
+            TranslationStatus.Text = "正在识别图片文字…";
+            var snapshot = OcrImage.From(Flatten());
+            var settings = System.Text.Json.JsonSerializer.Deserialize<TranslationSettings>(
+                System.Text.Json.JsonSerializer.Serialize(_settings.Translation))!;
+            var result = await Task.Run(() => OcrService.Recognize(snapshot, locateText: true), token);
+            token.ThrowIfCancellationRequested();
+            var lines = result.Lines.Where(l => !string.IsNullOrWhiteSpace(l.Text)).ToArray();
+            if (lines.Length == 0) { TranslationStatus.Text = "未识别到文字，图片未改动。"; return; }
+            var progress = new Progress<string>(message =>
+            {
+                if (!_closed && _translationCancellation == cancellation && !token.IsCancellationRequested)
+                    TranslationStatus.Text = message;
+            });
+            var translated = await new TranslationClient().TranslateAsync(lines.Select(l => l.Text).ToArray(), settings, token, progress);
+            TranslationStatus.Text = "正在修复背景并排版译文…";
+            var annotation = await Task.Run(() => TranslationRenderer.Create(snapshot, lines, translated, token), token);
+            token.ThrowIfCancellationRequested();
+            if (_closed) return;
+            _editor.Annotations.Add(annotation);
+            OnEditorChanged();
+            TranslationStatus.Text = $"已翻译 {lines.Length} 行 → {settings.TargetLanguage}，可撤销、复制或保存。";
+        }
+        catch (OperationCanceledException) { if (!_closed) TranslationStatus.Text = "翻译已取消，图片未改动。"; }
+        catch (Exception ex)
+        {
+            if (!_closed) TranslationStatus.Text = "翻译失败：" + ex.Message;
+            TraceLog.Log($"Translation failed: {ex.GetType().Name}");
+        }
+        finally
+        {
+            _translationCancellation = null;
+            if (!_closed) SetTranslationBusy(false);
+        }
+    }
+
+    private void SetTranslationBusy(bool busy)
+    {
+        TranslateButton.IsEnabled = TranslationSettingsButton.IsEnabled = !busy;
+        ToolsRow.IsEnabled = ImageHost.IsHitTestVisible = !busy;
+        CopyButton.IsEnabled = SaveButton.IsEnabled = PinButton.IsEnabled = !busy;
+        OcrVisibleButton.IsEnabled = OcrAllButton.IsEnabled = !busy;
+        CancelTranslationButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     // ================= 导出（把标注烧进图片） =================
 
     /// <summary>把当前标注渲染进图片；没有标注时直接返回原图。</summary>
@@ -428,7 +514,22 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
         // 原图像素只取一次，不同粒度共用
         if (_mosaicSourcePixels == null)
         {
-            var conv = new FormatConvertedBitmap(_image, PixelFormats.Bgra32, null, 0);
+            BitmapSource mosaicSource = _image;
+            if (_translationCount > 0)
+            {
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.DrawImage(_image, new Rect(0, 0, _image.PixelWidth, _image.PixelHeight));
+                    var env = new RenderEnv(new RectI(0, 0, _image.PixelWidth, _image.PixelHeight), null, 1);
+                    foreach (var annotation in _editor.Annotations.OfType<TranslationAnnotation>()) annotation.Render(dc, env);
+                }
+                var bitmap = new RenderTargetBitmap(_image.PixelWidth, _image.PixelHeight, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(visual);
+                bitmap.Freeze();
+                mosaicSource = bitmap;
+            }
+            var conv = new FormatConvertedBitmap(mosaicSource, PixelFormats.Bgra32, null, 0);
             _mosaicSourcePixels = new byte[_image.PixelWidth * 4 * _image.PixelHeight];
             conv.CopyPixels(_mosaicSourcePixels, _image.PixelWidth * 4, 0);
         }
@@ -465,7 +566,7 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
     private void OnOcrVisible(object sender, RoutedEventArgs e)
     {
         var r = VisibleImageRect();
-        var crop = new CroppedBitmap(_image, new Int32Rect(r.X, r.Y, r.W, r.H));
+        var crop = new CroppedBitmap(Flatten(), new Int32Rect(r.X, r.Y, r.W, r.H));
         crop.Freeze();
         RunOcr(crop, $"可见区域 {r.W}×{r.H}");
     }
@@ -473,15 +574,19 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
     private void OnOcrAll(object sender, RoutedEventArgs e) => RecognizeAll();
 
     /// <summary>识别整张图片（截图流程点"识别全部文字"后直接进这里）。</summary>
-    public void RecognizeAll() => RunOcr(_image, $"全文 {_image.PixelWidth}×{_image.PixelHeight}");
+    public void RecognizeAll() => RunOcr(Flatten(), $"全文 {_image.PixelWidth}×{_image.PixelHeight}");
 
     private async void RunOcr(BitmapSource source, string scope)
     {
+        if (_ocrBusy || _translationCancellation != null || _closed) return;
+        _ocrBusy = true;
+        TranslateButton.IsEnabled = false;
         OcrVisibleButton.IsEnabled = OcrAllButton.IsEnabled = false;
         try
         {
             var snapshot = OcrImage.From(source);
             var result = await Task.Run(() => OcrService.Recognize(snapshot));
+            if (_closed) return;
             ShowTextWindow(result.ToText(), scope);
         }
         catch (Exception ex)
@@ -492,6 +597,8 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
         }
         finally
         {
+            _ocrBusy = false;
+            TranslateButton.IsEnabled = true;
             OcrVisibleButton.IsEnabled = OcrAllButton.IsEnabled = true;
         }
     }
@@ -566,6 +673,12 @@ public partial class ImageViewerWindow : Window, Annotations.IMosaicSource
 
     private void OnKey(object sender, KeyEventArgs e)
     {
+        if (_translationCancellation != null)
+        {
+            if (e.Key == Key.Escape) _translationCancellation.Cancel();
+            e.Handled = true;
+            return;
+        }
         if (TextEdit.Visibility == Visibility.Visible && TextEdit.IsKeyboardFocusWithin)
         {
             if (e.Key == Key.Enter) { CommitTextIfEditing(); e.Handled = true; }

@@ -24,6 +24,8 @@ public static class ToolIcons
 
     public static UIElement Ocr() => TextGlyph("文", 13);
 
+    public static UIElement Translate() => TextGlyph("译", 14);
+
     /// <summary>取字：文本光标（I 形）。</summary>
     public static UIElement TextSelect() => StrokePath("M6,3 H10 M8,3 V13 M6,13 H10");
 

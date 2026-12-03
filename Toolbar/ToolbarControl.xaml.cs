@@ -25,12 +25,14 @@ public partial class ToolbarControl : UserControl
 
     private readonly Dictionary<Tool, ToggleButton> _toolButtons = new();
     private readonly Button _undoButton;
+    private Button _translateButton = null!;
     private SessionModel? _model;
     private string _lastPanelKey = "";
 
     public event Action<Tool>? ToolSelected;
     public event Action? UndoClicked;
     public event Action? OcrClicked;
+    public event Action? TranslateClicked;
     public event Action? LongShotClicked;
     public event Action? PinClicked;
     public event Action? SaveClicked;
@@ -105,6 +107,13 @@ public partial class ToolbarControl : UserControl
         ButtonsRow.Children.Add(ocr);
         _buttons.Add(ocr);
 
+        var translate = MakeButton(ToolIcons.Translate(), "翻译图片　擦除原文并原位覆盖译文", () => TranslateClicked?.Invoke());
+        System.Windows.Automation.AutomationProperties.SetName(translate, "翻译图片");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(translate, "TranslateButton");
+        ButtonsRow.Children.Add(translate);
+        _buttons.Add(translate);
+        _translateButton = translate;
+
         AddSeparator();
 
         var longShot = MakeButton(ToolIcons.LongShot(),
@@ -134,6 +143,9 @@ public partial class ToolbarControl : UserControl
         _tips.Add((exit, Core.ShortcutAction.Exit, "退出截图"));
         ButtonsRow.Children.Add(exit);
         _buttons.Add(exit);
+        foreach (var (name, button) in NamedButtons())
+            if (string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetAutomationId(button)))
+                System.Windows.Automation.AutomationProperties.SetAutomationId(button, name + "Button");
     }
 
     private Button MakeButton(UIElement icon, string tip, Action onClick)
@@ -145,6 +157,7 @@ public partial class ToolbarControl : UserControl
             ToolTip = tip,
         };
         b.Click += (_, _) => onClick();
+        System.Windows.Automation.AutomationProperties.SetName(b, tip);
         return b;
     }
 
@@ -185,9 +198,21 @@ public partial class ToolbarControl : UserControl
         }
 
         foreach (var (tool, btn) in _toolButtons)
+        {
             btn.IsChecked = model.ActiveTool == tool;
+            btn.IsEnabled = !model.IsTranslating;
+        }
 
-        _undoButton.IsEnabled = model.CanUndo;
+        foreach (var button in _buttons)
+            button.IsEnabled = !model.IsTranslating || button == _translateButton || button == _buttons[^1];
+        StylePanel.IsEnabled = !model.IsTranslating;
+        _translateButton.ToolTip = model.IsTranslating ? "取消翻译（Esc）" : "翻译选区　擦除原文并原位覆盖译文";
+        System.Windows.Automation.AutomationProperties.SetName(_translateButton, model.IsTranslating ? "取消翻译" : "翻译选区");
+        _translateButton.Opacity = model.IsTranslating ? 0.6 : 1;
+        TranslationStatusText.Text = model.TranslationStatus + (model.IsTranslating ? "（再次点击译或按 Esc 取消）" : "");
+        TranslationStatusText.Visibility = string.IsNullOrEmpty(model.TranslationStatus) ? Visibility.Collapsed : Visibility.Visible;
+
+        _undoButton.IsEnabled = model.CanUndo && !model.IsTranslating;
         _undoButton.Opacity = model.CanUndo ? 1.0 : 0.4;
 
         string key = $"{model.ActiveTool}|{model.DrawColor}|{model.ThicknessPx}|{model.FontSizePx}|{model.MosaicBlockPx}";
@@ -316,7 +341,7 @@ public partial class ToolbarControl : UserControl
 
     private IEnumerable<(string Name, FrameworkElement Button)> NamedButtons()
     {
-        string[] names = { "undo", "ocr", "longshot", "pin", "save", "copy", "exit" };
+        string[] names = { "undo", "ocr", "translate", "longshot", "pin", "save", "copy", "exit" };
         for (int i = 0; i < _buttons.Count && i < names.Length; i++)
             yield return (names[i], _buttons[i]);
     }

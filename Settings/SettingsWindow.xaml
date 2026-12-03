@@ -47,6 +47,8 @@
                           Content="开机自动启动" Margin="0,14,0,0"/>
                 <TextBlock Text="登录后常驻托盘，随时用热键截图。"
                            Style="{StaticResource HintText}" Margin="28,5,0,0"/>
+                <Button Content="翻译设置…" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
+                        Margin="0,14,0,0" Click="OnTranslationSettings"/>
 
                 <Border Height="1" Background="{StaticResource BorderSubtleBrush}" Margin="0,18,0,0"/>
 

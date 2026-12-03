@@ -8,6 +8,7 @@ public sealed class AppSettings
 {
     public HotkeyDef Hotkey { get; set; } = HotkeyDef.Default;
     public bool AutoStart { get; set; }
+    public Translation.TranslationSettings Translation { get; set; } = new();
     public string? LastSaveDir { get; set; }
 
     /// <summary>
@@ -36,6 +37,7 @@ public sealed class AppSettings
                 {
                     if (loaded.Hotkey == null || !loaded.Hotkey.IsValid)
                         loaded.Hotkey = HotkeyDef.Default;
+                    loaded.Translation ??= new();
                     return loaded;
                 }
             }
@@ -52,13 +54,19 @@ public sealed class AppSettings
     {
         try
         {
-            Directory.CreateDirectory(SettingsDir);
-            File.WriteAllText(SettingsPath,
-                JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            SaveChecked();
         }
         catch
         {
             // 保存失败不影响主流程
         }
+    }
+
+    public void SaveChecked()
+    {
+        Directory.CreateDirectory(SettingsDir);
+        string temp = SettingsPath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temp, SettingsPath, true);
     }
 }

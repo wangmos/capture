@@ -7,6 +7,7 @@ using WeCapture.Overlay;
 using WeCapture.Pin;
 using WeCapture.Session;
 using WeCapture.Toolbar;
+using WeCapture.Translation;
 
 namespace WeCapture.Session;
 
@@ -28,6 +29,9 @@ public sealed class CaptureSession : Annotations.IMosaicSource
     private RectI _mosaicCacheSel;
     private bool _closing;
     private bool _longShotRunning;
+    private CancellationTokenSource? _translationCancellation;
+    private int _textLayerRequest;
+    private TranslationAnnotation? _mosaicTranslation;
 
     public SessionModel Model => _model;
     public MonitorSet Monitors => _monitors;
@@ -48,11 +52,13 @@ public sealed class CaptureSession : Annotations.IMosaicSource
         }
     }
 
-    private CaptureSession(AppSettings settings)
+    private CaptureSession(AppSettings settings) : this(settings, MonitorSet.CaptureAll(), true) { }
+
+    private CaptureSession(AppSettings settings, MonitorSet monitors, bool createWindows)
     {
         Core.TraceLog.Log("CaptureSession ctor begin");
         _settings = settings;
-        _monitors = MonitorSet.CaptureAll();
+        _monitors = monitors;
         _model = new SessionModel(_monitors.VirtualBounds)
         {
             AutoTextSelect = settings.AutoTextSelect,
@@ -70,8 +76,9 @@ public sealed class CaptureSession : Annotations.IMosaicSource
         _model.PinRequested += DoPinAndExit;
         _model.OcrRequested += DoOcr;
         _model.LongShotRequested += DoLongShot;
+        _model.TranslationCancelRequested += () => _translationCancellation?.Cancel();
 
-        CreateWindows();
+        if (createWindows) CreateWindows();
 
         // 只有确定这次会用到 OCR 才预热。自动取字关着的时候，多数截图根本不识别，
         // 无条件预热等于每次截图都白搭 43MB 的模型常驻；真要识别时按需加载约 150ms，
@@ -108,6 +115,7 @@ public sealed class CaptureSession : Annotations.IMosaicSource
         tb.ToolSelected += _model.SetTool;
         tb.UndoClicked += _model.Undo;
         tb.OcrClicked += DoOcr;
+        tb.TranslateClicked += DoTranslate;
         tb.LongShotClicked += DoLongShot;
         tb.PinClicked += DoPinAndExit;
         tb.SaveClicked += DoSaveAndExit;
@@ -127,13 +135,15 @@ public sealed class CaptureSession : Annotations.IMosaicSource
 
     // ================= 图上选字 =================
 
-    /// <summary>进入取字模式：对选区原图（不含标注）跑一次 OCR，完成后装入模型。</summary>
+    /// <summary>进入取字模式：识别当前选区（包含已完成的翻译），完成后装入模型。</summary>
     private void OnTextLayerRequested()
     {
         if (_model.Selection is not RectI sel || sel.IsEmpty) return;
 
         // RenderTargetBitmap / BitmapSource 有线程亲和性，像素必须在 UI 线程取出
-        var raw = ImageExporter.Render(_monitors, sel, Array.Empty<Annotation>(), null);
+        int request = ++_textLayerRequest;
+        var translation = _model.Annotations.OfType<TranslationAnnotation>().LastOrDefault();
+        var raw = RenderSelection();
         var snapshot = Ocr.OcrImage.From(raw);
         var origin = sel.Location;
         var dispatcher = System.Windows.Application.Current.Dispatcher;
@@ -146,7 +156,9 @@ public sealed class CaptureSession : Annotations.IMosaicSource
                 var layer = Ocr.TextLayer.Build(result, origin);
                 dispatcher.BeginInvoke(() =>
                 {
-                    if (!_closing) _model.SetTextLayer(layer, sel);
+                    if (!_closing && request == _textLayerRequest && !_model.IsTranslating &&
+                        ReferenceEquals(translation, _model.Annotations.OfType<TranslationAnnotation>().LastOrDefault()))
+                        _model.SetTextLayer(layer, sel);
                 });
             }
             catch (Exception ex)
@@ -154,7 +166,9 @@ public sealed class CaptureSession : Annotations.IMosaicSource
                 Core.TraceLog.Log($"TextLayer build failed: {ex}");
                 dispatcher.BeginInvoke(() =>
                 {
-                    if (!_closing) _model.SetTextLayerFailed();
+                    if (!_closing && request == _textLayerRequest && !_model.IsTranslating &&
+                        ReferenceEquals(translation, _model.Annotations.OfType<TranslationAnnotation>().LastOrDefault()))
+                        _model.SetTextLayerFailed();
                 });
             }
         });
@@ -195,15 +209,24 @@ public sealed class CaptureSession : Annotations.IMosaicSource
     {
         if (_model.Selection is not RectI sel || sel.IsEmpty) return null;
 
-        if (_mosaicCacheSel != sel)
+        var translation = _model.Annotations.OfType<TranslationAnnotation>().LastOrDefault();
+        if (_mosaicCacheSel != sel || !ReferenceEquals(_mosaicTranslation, translation))
         {
             _mosaicCache.Clear();
             _mosaicCacheSel = sel;
+            _mosaicTranslation = translation;
         }
 
         if (!_mosaicCache.TryGetValue(blockPx, out var img))
         {
-            img = MosaicImageFactory.Create(_monitors, sel, blockPx);
+            if (translation == null) img = MosaicImageFactory.Create(_monitors, sel, blockPx);
+            else
+            {
+                var translated = ImageExporter.Render(_monitors, sel,
+                    _model.Annotations.OfType<TranslationAnnotation>().ToArray(), null);
+                var pixels = Ocr.OcrImage.From(translated);
+                img = MosaicImageFactory.CreateFrom(pixels.Bgra, pixels.Width, pixels.Height, blockPx);
+            }
             _mosaicCache[blockPx] = img;
         }
         return img;
@@ -213,6 +236,7 @@ public sealed class CaptureSession : Annotations.IMosaicSource
 
     private void DoCopyAndExit()
     {
+        if (_model.IsTranslating || _closing) return;
         // 取字模式下选中了文字：复制按钮/双击复制的是文字而不是图片
         if (_model.ActiveTool == Tool.TextSelect && _model.HasTextSelection)
         {
@@ -230,6 +254,7 @@ public sealed class CaptureSession : Annotations.IMosaicSource
 
     private void DoSaveAndExit()
     {
+        if (_model.IsTranslating || _closing) return;
         if (_model.Selection == null) return;
         var img = RenderSelection();
 
@@ -250,6 +275,7 @@ public sealed class CaptureSession : Annotations.IMosaicSource
 
     private void DoPinAndExit()
     {
+        if (_model.IsTranslating || _closing) return;
         if (_model.Selection == null) return;
         var img = RenderSelection();
         ExitAll();
@@ -262,6 +288,7 @@ public sealed class CaptureSession : Annotations.IMosaicSource
     /// </summary>
     private void DoOcr()
     {
+        if (_model.IsTranslating || _closing) return;
         if (_model.Selection == null) return;
         var img = RenderSelection();
         ExitAll();
@@ -269,6 +296,63 @@ public sealed class CaptureSession : Annotations.IMosaicSource
         var viewer = new Viewer.ImageViewerWindow(img, _settings, "截图");
         viewer.Show();
         viewer.RecognizeAll();
+    }
+
+    private async void DoTranslate()
+    {
+        if (_translationCancellation != null) { _translationCancellation.Cancel(); return; }
+        if (_closing || _longShotRunning) return;
+        foreach (var window in _windows) window.CommitTextIfEditing(restoreFocus: false);
+        if (!_model.BeginTranslation()) return;
+        var selection = _model.Selection!.Value;
+        ++_textLayerRequest; // 已在后台运行的旧取字结果不能覆盖译文文字层。
+        using var cancellation = new CancellationTokenSource();
+        _translationCancellation = cancellation;
+        var token = cancellation.Token;
+        string status = "翻译已取消，选区保留。";
+        TranslationAnnotation? annotation = null;
+        try
+        {
+            try { _settings.Translation.Validate(); }
+            catch (Exception)
+            {
+                var owner = _windows.FirstOrDefault(w => w.Monitor.BoundsPx.Contains(selection.Center));
+                var dialog = new TranslationSettingsWindow(_settings) { Owner = owner, Topmost = true };
+                if (dialog.ShowDialog() != true) return;
+            }
+            token.ThrowIfCancellationRequested();
+            var snapshot = Ocr.OcrImage.From(RenderSelection());
+            var settings = System.Text.Json.JsonSerializer.Deserialize<TranslationSettings>(
+                System.Text.Json.JsonSerializer.Serialize(_settings.Translation))!;
+            var ocr = await Task.Run(() => Ocr.OcrService.Recognize(snapshot, locateText: true), token);
+            token.ThrowIfCancellationRequested();
+            var lines = ocr.Lines.Where(l => !string.IsNullOrWhiteSpace(l.Text)).ToArray();
+            if (lines.Length == 0) { status = "未识别到文字，选区未改动。"; return; }
+            var progress = new Progress<string>(message =>
+            {
+                if (!_closing && _translationCancellation == cancellation && !token.IsCancellationRequested)
+                    _model.ReportTranslation(message);
+            });
+            var translated = await new TranslationClient().TranslateAsync(lines.Select(l => l.Text).ToArray(), settings, token, progress);
+            _model.ReportTranslation("正在修复背景并排版译文…");
+            var result = await Task.Run(() => TranslationRenderer.Create(snapshot, lines, translated, token), token);
+            token.ThrowIfCancellationRequested();
+            if (_closing) return;
+            annotation = result.At(selection.Location);
+            status = $"已翻译 {lines.Length} 行，可直接复制、保存或撤销。";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            status = "翻译失败：" + ex.Message;
+            TraceLog.Log($"Selection translation failed: {ex.GetType().Name}");
+        }
+        finally
+        {
+            _translationCancellation = null;
+            ++_textLayerRequest;
+            if (!_closing) _model.FinishTranslation(status, annotation);
+        }
     }
 
     // ================= 长截图 =================
@@ -279,6 +363,7 @@ public sealed class CaptureSession : Annotations.IMosaicSource
     /// </summary>
     private async void DoLongShot()
     {
+        if (_model.IsTranslating || _closing) return;
         if (_model.Selection is not RectI sel || sel.IsEmpty) return;
         if (_longShotRunning) return;
         _longShotRunning = true;
@@ -341,6 +426,8 @@ public sealed class CaptureSession : Annotations.IMosaicSource
     {
         if (_closing) return;
         _closing = true;
+        _translationCancellation?.Cancel();
+        ++_textLayerRequest;
         Core.TraceLog.Log("ExitAll called");
 
         foreach (var w in _windows)

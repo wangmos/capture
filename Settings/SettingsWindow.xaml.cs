@@ -131,6 +131,9 @@ public partial class SettingsWindow : Window
 
     private void OnCancel(object sender, RoutedEventArgs e) => Close();
 
+    private void OnTranslationSettings(object sender, RoutedEventArgs e) =>
+        new Translation.TranslationSettingsWindow(_settings) { Owner = this }.ShowDialog();
+
     /// <summary>自绘标题栏：按住拖动窗口。</summary>
     private void OnTitleBarDrag(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {

@@ -25,7 +25,7 @@ public static class OcrService
     // ================= 对外入口 =================
 
     /// <summary>识别整块图像：检测 + 识别，返回带字符位置的完整结果。</summary>
-    public static OcrResult Recognize(OcrImage image)
+    public static OcrResult Recognize(OcrImage image, bool locateText = false)
     {
         // 租约期内模型保证已加载且不会被空闲卸载线程抽走
         using var lease = OnnxModels.Acquire();
@@ -34,7 +34,7 @@ public static class OcrService
         var img = Preprocess(image);
 
         // 选区本身就是一行文字时，检测只会绕远路：直接走 rec 更快也更准
-        if (LooksSingleLine(img.Width, img.Height))
+        if (!locateText && LooksSingleLine(img.Width, img.Height))
         {
             var (text, score, chars) = TextRecognizer.RecognizeSingle(img, SwapToRgb);
             var line = new OcrLine

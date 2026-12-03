@@ -23,6 +23,9 @@
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="#4DFFFFFF"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -49,6 +52,9 @@
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="#FF1E90FF"/>
                             </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -60,6 +66,8 @@
         <StackPanel>
             <StackPanel x:Name="StylePanel" Orientation="Horizontal" Margin="3,1,3,5" Visibility="Collapsed"/>
             <StackPanel x:Name="ButtonsRow" Orientation="Horizontal"/>
+            <TextBlock x:Name="TranslationStatusText" Foreground="White" FontSize="12" Margin="5,5,5,2"
+                       MaxWidth="500" TextWrapping="Wrap" Visibility="Collapsed"/>
         </StackPanel>
     </Border>
 </UserControl>

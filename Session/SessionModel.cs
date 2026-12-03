@@ -32,6 +32,35 @@ public sealed class SessionModel
     // ---------- 标注 ----------
     public List<Annotation> Annotations { get; } = new();
     public bool CanUndo => Annotations.Count > 0;
+    public bool IsTranslating { get; private set; }
+    public string TranslationStatus { get; private set; } = "";
+    public event Action? TranslationCancelRequested;
+
+    public bool BeginTranslation()
+    {
+        if (IsTranslating || State != UIState.Selected || Selection is not { IsEmpty: false }) return false;
+        IsTranslating = true;
+        ActiveTool = Tool.None;
+        DragMode = DragMode.None;
+        ClearTextLayer();
+        ReportTranslation("正在识别选区文字…");
+        return true;
+    }
+
+    public void ReportTranslation(string status)
+    {
+        TranslationStatus = status;
+        RaiseChanged();
+    }
+
+    public void FinishTranslation(string status, Translation.TranslationAnnotation? annotation = null)
+    {
+        if (!IsTranslating) return;
+        if (annotation != null) Annotations.Add(annotation);
+        IsTranslating = false;
+        ClearTextLayer();
+        ReportTranslation(status);
+    }
 
     // ---------- 图上选字 ----------
     /// <summary>选区确定后自动进入取字模式（来自设置）。</summary>
@@ -107,6 +136,7 @@ public sealed class SessionModel
 
     public void OnLeftDown(PointI gpt, int clickCount)
     {
+        if (IsTranslating) return;
         _gestureMoved = false;
         _anchor = gpt;
 
@@ -195,6 +225,7 @@ public sealed class SessionModel
     private void ClearTextLayer()
     {
         TextLayer = null;
+        TextLayerLoading = false;
         _textLayerSource = null;
         _textAnchor = _textCaret = 0;
     }
@@ -312,6 +343,7 @@ public sealed class SessionModel
 
     public void OnMouseMove(PointI gpt)
     {
+        if (IsTranslating) return;
         if (DragMode != DragMode.None &&
             (Math.Abs(gpt.X - _anchor.X) > MoveThreshold || Math.Abs(gpt.Y - _anchor.Y) > MoveThreshold))
             _gestureMoved = true;
@@ -400,6 +432,7 @@ public sealed class SessionModel
 
     public void OnLeftUp(PointI gpt, int clickCount)
     {
+        if (IsTranslating) return;
         var mode = DragMode;
         DragMode = DragMode.None;
 
@@ -518,6 +551,7 @@ public sealed class SessionModel
 
     public void OnRightDown()
     {
+        if (IsTranslating) { TranslationCancelRequested?.Invoke(); return; }
         // 有选中的文字时，右键先撤销文字选择（取字默认开启，不能让右键直接清掉选区）
         if (State == UIState.Selected && HasTextSelection)
         {
@@ -560,6 +594,15 @@ public sealed class SessionModel
     /// <returns>是否已处理。</returns>
     public bool OnKey(System.Windows.Input.Key key, System.Windows.Input.ModifierKeys mods)
     {
+        if (IsTranslating)
+        {
+            if (Shortcuts.Resolve(key, mods) == ShortcutAction.Exit)
+            {
+                TranslationCancelRequested?.Invoke();
+                return true;
+            }
+            return OnKey(key);
+        }
         if (Shortcuts.Resolve(key, mods) is ShortcutAction action && Execute(action))
             return true;
 
@@ -645,6 +688,11 @@ public sealed class SessionModel
     /// <returns>是否已处理。</returns>
     public bool OnKey(System.Windows.Input.Key key)
     {
+        if (IsTranslating)
+        {
+            if (key == System.Windows.Input.Key.Escape) TranslationCancelRequested?.Invoke();
+            return true;
+        }
         switch (key)
         {
             case System.Windows.Input.Key.Escape:
@@ -702,6 +750,7 @@ public sealed class SessionModel
 
     public void SetTool(Tool tool)
     {
+        if (IsTranslating) return;
         ActiveTool = ActiveTool == tool ? Tool.None : tool;
         TraceLog.Log($"SetTool {tool} active={ActiveTool}");
 
@@ -765,8 +814,14 @@ public sealed class SessionModel
 
     public void Undo()
     {
+        if (IsTranslating) return;
         if (Annotations.Count > 0)
         {
+            if (Annotations[^1] is Translation.TranslationAnnotation)
+            {
+                ClearTextLayer();
+                TranslationStatus = "已撤销翻译";
+            }
             Annotations.RemoveAt(Annotations.Count - 1);
             RaiseChanged();
         }

@@ -79,6 +79,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
@@ -117,8 +118,18 @@
                 </StackPanel>
             </Grid>
 
+            <!-- 翻译操作与状态单列一行，窄窗口下不挤占原有工具 -->
+            <DockPanel Grid.Row="3" Margin="14,8,14,0" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                    <Button x:Name="TranslateButton" AutomationProperties.Name="翻译图片" Style="{StaticResource VwIcon}" Click="OnTranslate" ToolTip="翻译图片：擦除原文并原位覆盖译文"/>
+                    <Button x:Name="TranslationSettingsButton" Content="翻译设置" Style="{StaticResource SmallButton}" Click="OnTranslationSettings" Margin="6,0,0,0"/>
+                    <Button x:Name="CancelTranslationButton" Content="取消翻译" Style="{StaticResource SmallButton}" Click="OnCancelTranslation" Margin="6,0,0,0" Visibility="Collapsed"/>
+                </StackPanel>
+                <TextBlock x:Name="TranslationStatus" Style="{StaticResource HintText}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+            </DockPanel>
+
             <!-- 图像视口 -->
-            <Border Grid.Row="3" Background="#FF101012" Margin="14,10,14,0" CornerRadius="8"
+            <Border Grid.Row="4" Background="#FF101012" Margin="14,10,14,0" CornerRadius="8"
                     BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" ClipToBounds="True">
                 <ScrollViewer x:Name="Scroller"
                               HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
@@ -143,7 +154,7 @@
             </Border>
 
             <!-- 功能按钮：与截图时保持一致 -->
-            <Grid Grid.Row="4" Margin="14,10,14,14">
+            <Grid Grid.Row="5" Margin="14,10,14,14">
                 <StackPanel x:Name="ToolsRow" Orientation="Horizontal"/>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="PinButton" Content="钉住" Style="{StaticResource SmallButton}" Click="OnPin"/>
@@ -154,7 +165,7 @@
 
             <!-- 边缘缩放热区（无边框窗口没有原生调整边框）。
                  注意不要给这层 Grid 设 Background：否则它会吃掉整个窗口的鼠标事件 -->
-            <Grid Grid.RowSpan="5">
+            <Grid Grid.RowSpan="6">
                 <Rectangle Height="6" VerticalAlignment="Top" Fill="Transparent" Cursor="SizeNS"
                            MouseLeftButtonDown="OnResizeTop"/>
                 <Rectangle Height="6" VerticalAlignment="Bottom" Fill="Transparent" Cursor="SizeNS"
